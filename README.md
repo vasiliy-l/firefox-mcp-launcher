@@ -11,9 +11,13 @@ A macOS launcher for sharing a Firefox session with Codex through Mozilla Firefo
 ## Install
 
 ```sh
+npm ci
+npm run build
 mkdir -p "$HOME/.local/bin"
-install -m 755 firefox-mcp-launcher "$HOME/.local/bin/firefox-mcp-launcher"
+install -m 755 dist/firefox-mcp-launcher "$HOME/.local/bin/firefox-mcp-launcher"
 ```
+
+The build produces a single executable at `dist/firefox-mcp-launcher`. Run `npm run lint` and `npm run typecheck` to check the source.
 
 ## Arguments
 
