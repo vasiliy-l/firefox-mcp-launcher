@@ -1,6 +1,6 @@
 # Firefox MCP Launcher
 
-A macOS launcher for sharing a Firefox session with Codex through Mozilla Firefox MCP. If the configured local Marionette port already accepts connections, the launcher reuses that session. Otherwise, it opens Firefox with the configured profile and waits for the port.
+A macOS launcher for sharing a Firefox session with Codex through Mozilla Firefox MCP. Codex can discover the MCP tools while Firefox is closed. On the first call to a Firefox tool, the launcher reuses the session if the configured local Marionette port accepts connections. Otherwise, it opens Firefox with the configured profile and waits for the port.
 
 ## Requirements
 

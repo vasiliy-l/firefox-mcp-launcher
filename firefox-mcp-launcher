@@ -1,99 +1,223 @@
-#!/bin/sh
+#!/usr/bin/env node
 
-# Start Firefox when needed, then hand the stdio connection to Firefox MCP.
-set -eu
+'use strict';
 
-firefox=
-profile=
-port=
+const { execFile, spawn } = require('node:child_process');
+const { statSync } = require('node:fs');
+const { createConnection } = require('node:net');
+const { createInterface } = require('node:readline');
+const { setTimeout: delay } = require('node:timers/promises');
+const { promisify } = require('node:util');
 
-# Report startup errors on stderr so stdout stays available for MCP.
-fail() {
-  printf 'Firefox MCP: %s\n' "$1" >&2
-  exit 1
+const run = promisify(execFile);
+
+// Launcher arguments and Firefox MCP options
+
+const launcherOptions = new Map([
+  ['--firefox-app', 'app'],
+  ['--firefox-profile-dir', 'profile'],
+  ['--marionette-port', 'port'],
+]);
+
+function parseArguments(args) {
+  const options = {};
+  const mcpArgs = [];
+
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    const equals = argument.indexOf('=');
+    const flag = equals === -1 ? argument : argument.slice(0, equals);
+
+    // The launcher supplies this option even when an older config includes it.
+    if (flag === '--connect-existing') {
+      continue;
+    }
+
+    const option = launcherOptions.get(flag);
+    if (!option) {
+      mcpArgs.push(argument);
+      continue;
+    }
+
+    const value = equals === -1 ? args[index + 1] : argument.slice(equals + 1);
+    if (!value || value.startsWith('--')) {
+      throw new Error('Missing value for ' + flag + '.');
+    }
+    options[option] = value;
+
+    // The port is shared by the readiness check and Firefox MCP.
+    if (option === 'port') {
+      mcpArgs.push(argument);
+      if (equals === -1) {
+        mcpArgs.push(value);
+      }
+    }
+    if (equals === -1) {
+      index += 1;
+    }
+  }
+
+  const port = Number(options.port);
+  if (!/^\d+$/.test(options.port ?? '') || port < 1 || port > 65535) {
+    throw new Error('Pass --marionette-port with a TCP port between 1 and 65535.');
+  }
+
+  return { ...options, port, mcpArgs };
 }
 
-# Check whether the local port accepts TCP connections.
-port_is_listening() {
-  nc -z -G 1 127.0.0.1 "$port" >/dev/null 2>&1
+// Firefox startup and Marionette readiness
+
+const OPEN_TIMEOUT_MS = 10_000;
+const PORT_PROBE_TIMEOUT_MS = 1_000;
+const RETRY_INTERVAL_MS = 1_000;
+const MAX_PORT_ATTEMPTS = 20;
+
+function portIsListening(port) {
+  return new Promise((resolve) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+
+    function finish(listening) {
+      socket.destroy();
+      resolve(listening);
+    }
+
+    socket.once('connect', () => finish(true));
+    socket.once('error', () => finish(false));
+    socket.setTimeout(PORT_PROBE_TIMEOUT_MS, () => finish(false));
+  });
 }
 
-# Handle launcher flags and preserve the order of the remaining MCP arguments.
-expect_path=
-for argument do
-  shift
-  if [ -n "$expect_path" ]; then
-    case "$argument" in
-      ''|--*) fail "Missing path for $expect_path." ;;
-    esac
-    case "$expect_path" in
-      --firefox-app) firefox=$argument ;;
-      --firefox-profile-dir) profile=$argument ;;
-    esac
-    expect_path=
-    continue
-  fi
+function requireDirectory(path, flag) {
+  if (!path || !statSync(path, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('Pass ' + flag + ' with an existing directory.');
+  }
+}
 
-  case "$argument" in
-    --firefox-app|--firefox-profile-dir) expect_path=$argument ;;
-    --firefox-app=*) firefox=${argument#*=} ;;
-    --firefox-profile-dir=*) profile=${argument#*=} ;;
-    --connect-existing|--connectExisting) : ;;
-    *) set -- "$@" "$argument" ;;
-  esac
-done
-[ -z "$expect_path" ] || fail "Missing path for $expect_path."
+async function ensureFirefox({ app, profile, port }) {
+  // An open port is enough to reuse the session. The paths are for cold starts.
+  if (await portIsListening(port)) {
+    return;
+  }
 
-# Check that npx and the macOS utilities are available on PATH.
-for utility in npx open nc sleep; do
-  command -v "$utility" >/dev/null 2>&1 || fail "$utility was not found in PATH."
-done
+  requireDirectory(app, '--firefox-app');
+  requireDirectory(profile, '--firefox-profile-dir');
 
-# Read the port for the readiness check without changing the arguments passed to npx.
-expect_port=false
-for argument do
-  if [ "$expect_port" = true ]; then
-    port=$argument
-    expect_port=false
-    continue
-  fi
-  case "$argument" in
-    --marionette-port|--marionettePort) expect_port=true ;;
-    --marionette-port=*|--marionettePort=*) port=${argument#*=} ;;
-  esac
-done
+  const firefoxArgs = [
+    '-n',
+    '-a', app,
+    '--args',
+    '--profile', profile,
+    '--marionette',
+    '--remote-debugging-port',
+  ];
+  await run('open', firefoxArgs, { timeout: OPEN_TIMEOUT_MS });
 
-# Require an explicit port and validate that it is a TCP port number.
-if [ "$expect_port" = true ] || [ -z "$port" ]; then
-  fail 'Pass --marionette-port with the local Marionette port.'
-fi
-case "$port" in
-  *[!0-9]*) fail 'The Marionette port must be a number between 1 and 65535.' ;;
-esac
-if ! [ "$port" -ge 1 ] || ! [ "$port" -le 65535 ]; then
-  fail 'The Marionette port must be a number between 1 and 65535.'
-fi
+  for (let attempt = 1; attempt <= MAX_PORT_ATTEMPTS; attempt += 1) {
+    if (await portIsListening(port)) {
+      return;
+    }
+    if (attempt < MAX_PORT_ATTEMPTS) {
+      await delay(RETRY_INTERVAL_MS);
+    }
+  }
 
-# Trust an existing listener. Check the paths only when starting Firefox.
-if ! port_is_listening; then
-  [ -n "$firefox" ] || fail 'Pass --firefox-app with the path to the Firefox application bundle.'
-  [ -d "$firefox" ] || fail "Firefox application bundle not found: $firefox"
-  [ -n "$profile" ] || fail 'Pass --firefox-profile-dir with the path to the Firefox profile directory.'
-  [ -d "$profile" ] || fail "Firefox profile directory not found: $profile"
+  throw new Error('Marionette did not open local port ' + port + ' after launching Firefox.');
+}
 
-  # Start Firefox with the configured profile and enable Marionette and WebDriver BiDi.
-  open -n -a "$firefox" --args --profile "$profile" --marionette --remote-debugging-port >&2
+// MCP stdio forwarding
 
-  # Wait for Marionette to accept connections, with a fixed number of attempts.
-  attempt=1
-  until port_is_listening; do
-    if [ "$attempt" -eq 20 ]; then
-      fail "Marionette did not open local port $port after launching Firefox."
-    fi
-    sleep 1
-    attempt=$((attempt + 1))
-  done
-fi
+function parseRequest(line) {
+  try {
+    return JSON.parse(line);
+  } catch {
+    // Forward malformed input so Firefox MCP handles it as it normally would.
+    return undefined;
+  }
+}
 
-# Replace the launcher process so Codex communicates with MCP over the same stdio streams.
-exec npx -y @mozilla/firefox-mcp@latest "$@" --connect-existing
+function writeToolError(id, error) {
+  const response = {
+    jsonrpc: '2.0',
+    id,
+    result: {
+      isError: true,
+      content: [{ type: 'text', text: 'Firefox MCP: ' + error.message }],
+    },
+  };
+  process.stdout.write(JSON.stringify(response) + '\n');
+}
+
+async function forwardRequests(input, serverInput, options) {
+  try {
+    for await (const line of input) {
+      const request = parseRequest(line);
+
+      // Initialisation and tool discovery go straight to Firefox MCP.
+      // Only a tool call can trigger browser startup.
+      if (request?.method === 'tools/call') {
+        try {
+          await ensureFirefox(options);
+        } catch (error) {
+          writeToolError(request.id, error);
+          continue;
+        }
+      }
+
+      if (!serverInput.destroyed) {
+        serverInput.write(line + '\n');
+      }
+    }
+  } finally {
+    serverInput.end();
+  }
+}
+
+// Process startup and shutdown
+
+function manageServerLifecycle(server, input) {
+  function stopReading(code) {
+    process.exitCode = code;
+    input.close();
+    process.stdin.pause();
+  }
+
+  server.once('error', (error) => {
+    console.error('Firefox MCP: ' + error.message);
+    stopReading(1);
+  });
+  server.once('exit', (code, signal) => {
+    stopReading(code ?? (signal ? 1 : 0));
+  });
+  server.stdin.on('error', (error) => {
+    // The child can close stdin while Codex is still sending data.
+    if (error.code !== 'EPIPE') {
+      console.error('Firefox MCP: ' + error.message);
+    }
+  });
+
+  for (const signal of ['SIGINT', 'SIGTERM']) {
+    process.once(signal, () => server.kill(signal));
+  }
+}
+
+async function main() {
+  const options = parseArguments(process.argv.slice(2));
+  const serverArgs = [
+    '-y',
+    '@mozilla/firefox-mcp@latest',
+    ...options.mcpArgs,
+    '--connect-existing',
+  ];
+
+  // Inspect only requests. MCP responses and diagnostics already use separate streams.
+  const server = spawn('npx', serverArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+
+  manageServerLifecycle(server, input);
+  await forwardRequests(input, server.stdin, options);
+}
+
+main().catch((error) => {
+  console.error('Firefox MCP: ' + error.message);
+  process.exitCode = 1;
+});
