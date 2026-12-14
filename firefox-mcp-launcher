@@ -1,0 +1,99 @@
+#!/bin/sh
+
+# Start Firefox when needed, then hand the stdio connection to Firefox MCP.
+set -eu
+
+firefox=
+profile=
+port=
+
+# Report startup errors on stderr so stdout stays available for MCP.
+fail() {
+  printf 'Firefox MCP: %s\n' "$1" >&2
+  exit 1
+}
+
+# Check whether the local port accepts TCP connections.
+port_is_listening() {
+  nc -z -G 1 127.0.0.1 "$port" >/dev/null 2>&1
+}
+
+# Handle launcher flags and preserve the order of the remaining MCP arguments.
+expect_path=
+for argument do
+  shift
+  if [ -n "$expect_path" ]; then
+    case "$argument" in
+      ''|--*) fail "Missing path for $expect_path." ;;
+    esac
+    case "$expect_path" in
+      --firefox-app) firefox=$argument ;;
+      --firefox-profile-dir) profile=$argument ;;
+    esac
+    expect_path=
+    continue
+  fi
+
+  case "$argument" in
+    --firefox-app|--firefox-profile-dir) expect_path=$argument ;;
+    --firefox-app=*) firefox=${argument#*=} ;;
+    --firefox-profile-dir=*) profile=${argument#*=} ;;
+    --connect-existing|--connectExisting) : ;;
+    *) set -- "$@" "$argument" ;;
+  esac
+done
+[ -z "$expect_path" ] || fail "Missing path for $expect_path."
+
+# Check that npx and the macOS utilities are available on PATH.
+for utility in npx open nc sleep; do
+  command -v "$utility" >/dev/null 2>&1 || fail "$utility was not found in PATH."
+done
+
+# Read the port for the readiness check without changing the arguments passed to npx.
+expect_port=false
+for argument do
+  if [ "$expect_port" = true ]; then
+    port=$argument
+    expect_port=false
+    continue
+  fi
+  case "$argument" in
+    --marionette-port|--marionettePort) expect_port=true ;;
+    --marionette-port=*|--marionettePort=*) port=${argument#*=} ;;
+  esac
+done
+
+# Require an explicit port and validate that it is a TCP port number.
+if [ "$expect_port" = true ] || [ -z "$port" ]; then
+  fail 'Pass --marionette-port with the local Marionette port.'
+fi
+case "$port" in
+  *[!0-9]*) fail 'The Marionette port must be a number between 1 and 65535.' ;;
+esac
+if ! [ "$port" -ge 1 ] || ! [ "$port" -le 65535 ]; then
+  fail 'The Marionette port must be a number between 1 and 65535.'
+fi
+
+# Trust an existing listener. Check the paths only when starting Firefox.
+if ! port_is_listening; then
+  [ -n "$firefox" ] || fail 'Pass --firefox-app with the path to the Firefox application bundle.'
+  [ -d "$firefox" ] || fail "Firefox application bundle not found: $firefox"
+  [ -n "$profile" ] || fail 'Pass --firefox-profile-dir with the path to the Firefox profile directory.'
+  [ -d "$profile" ] || fail "Firefox profile directory not found: $profile"
+
+  # Start Firefox with the configured profile and enable Marionette and WebDriver BiDi.
+  open -n -a "$firefox" --args --profile "$profile" --marionette --remote-debugging-port >&2
+
+  # Wait for Marionette to accept connections, with a fixed number of attempts.
+  attempt=1
+  until port_is_listening; do
+    if [ "$attempt" -eq 20 ]; then
+      fail "Marionette did not open local port $port after launching Firefox."
+    fi
+    sleep 1
+    attempt=$((attempt + 1))
+  done
+fi
+
+# Replace the launcher process so Codex communicates with MCP over the same stdio streams.
+exec npx -y @mozilla/firefox-mcp@latest "$@" --connect-existing
