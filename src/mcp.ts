@@ -102,7 +102,8 @@ const manageServerLifecycle = (server: ChildProcessByStdio<Writable, null, null>
 export const runMcp = async (firefoxOptions: FirefoxOptions, mcpArgs: string[]): Promise<void> => {
   const serverArgs = ['-y', '@mozilla/firefox-mcp@latest', ...mcpArgs, '--connect-existing'];
 
-  // Inspect only requests. MCP responses and diagnostics already use separate streams.
+  // Pipe stdin so the launcher can inspect requests before forwarding them.
+  // Inherit stdout so Firefox MCP sends replies straight to Codex.
   const server = spawn('npx', serverArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
