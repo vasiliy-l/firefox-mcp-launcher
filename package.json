@@ -1,6 +1,15 @@
 {
   "name": "firefox-mcp-launcher",
   "private": true,
+  "description": "A macOS launcher that starts Firefox on demand for Mozilla Firefox MCP.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vasiliy-l/firefox-mcp-launcher.git"
+  },
+  "bugs": {
+    "url": "https://github.com/vasiliy-l/firefox-mcp-launcher/issues"
+  },
   "scripts": {
     "lint": "eslint src",
     "typecheck": "tsc --noEmit",
