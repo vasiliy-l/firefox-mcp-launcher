@@ -1,9 +1,10 @@
 import { parseArguments } from './cli';
 import { runMcp } from './mcp';
 
+/** Parses the launcher arguments and starts the MCP bridge. */
 const main = async (): Promise<void> => {
-  const { mcpArgs, ...firefox } = parseArguments(process.argv.slice(2));
-  await runMcp(firefox, mcpArgs);
+  const { mcpArgs, ...firefoxOptions } = parseArguments(process.argv.slice(2));
+  await runMcp(firefoxOptions, mcpArgs);
 };
 
 main().catch((error: unknown) => {

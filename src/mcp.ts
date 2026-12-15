@@ -4,11 +4,13 @@ import type { Writable } from 'node:stream';
 
 import { ensureFirefox, type FirefoxOptions } from './firefox';
 
+/** The request fields inspected by the launcher before forwarding a message. */
 type McpRequest = {
   method: unknown;
   id: unknown;
 };
 
+/** Reads request metadata while leaving the original line available for forwarding. */
 const parseRequest = (line: string): McpRequest | undefined => {
   try {
     const request: unknown = JSON.parse(line);
@@ -24,6 +26,7 @@ const parseRequest = (line: string): McpRequest | undefined => {
   }
 };
 
+/** Reports a Firefox startup failure as an MCP tool result for the original request. */
 const writeToolError = (id: unknown, error: unknown) => {
   const message = error instanceof Error ? error.message : String(error);
   const response = {
@@ -37,7 +40,8 @@ const writeToolError = (id: unknown, error: unknown) => {
   process.stdout.write(JSON.stringify(response) + '\n');
 };
 
-const forwardRequests = async (input: Interface, serverInput: Writable, options: FirefoxOptions) => {
+/** Relays MCP requests and ensures Firefox is ready before each tool call. */
+const forwardRequests = async (input: Interface, serverInput: Writable, firefoxOptions: FirefoxOptions) => {
   try {
     for await (const line of input) {
       const request = parseRequest(line);
@@ -46,7 +50,7 @@ const forwardRequests = async (input: Interface, serverInput: Writable, options:
       // Only a tool call can trigger browser startup.
       if (request?.method === 'tools/call') {
         try {
-          await ensureFirefox(options);
+          await ensureFirefox(firefoxOptions);
         } catch (error) {
           writeToolError(request.id, error);
           continue;
@@ -62,8 +66,7 @@ const forwardRequests = async (input: Interface, serverInput: Writable, options:
   }
 };
 
-// Process startup and shutdown
-
+/** Propagates shutdown signals and stops reading once the MCP subprocess exits. */
 const manageServerLifecycle = (server: ChildProcessByStdio<Writable, null, null>, input: Interface) => {
   const stopReading = (code: number) => {
     process.exitCode = code;
@@ -90,18 +93,19 @@ const manageServerLifecycle = (server: ChildProcessByStdio<Writable, null, null>
   }
 };
 
-export const runMcp = async (options: FirefoxOptions, mcpArgs: string[]): Promise<void> => {
-  const serverArgs = [
-    '-y',
-    '@mozilla/firefox-mcp@latest',
-    ...mcpArgs,
-    '--connect-existing',
-  ];
+/**
+ * Runs Firefox MCP over stdio and defers browser startup until a tool call.
+ *
+ * @param firefoxOptions - Browser settings used when handling Firefox tool calls.
+ * @param mcpArgs - CLI arguments to forward to Firefox MCP.
+ */
+export const runMcp = async (firefoxOptions: FirefoxOptions, mcpArgs: string[]): Promise<void> => {
+  const serverArgs = ['-y', '@mozilla/firefox-mcp@latest', ...mcpArgs, '--connect-existing'];
 
   // Inspect only requests. MCP responses and diagnostics already use separate streams.
   const server = spawn('npx', serverArgs, { stdio: ['pipe', 'inherit', 'inherit'] });
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
   manageServerLifecycle(server, input);
-  await forwardRequests(input, server.stdin, options);
+  await forwardRequests(input, server.stdin, firefoxOptions);
 };

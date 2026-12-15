@@ -25,7 +25,7 @@ The build produces a single executable at `dist/firefox-mcp-launcher`. Run `npm 
 | --- | --- |
 | `--firefox-app PATH` | Path to the Firefox `.app` bundle. Required when the launcher starts Firefox. |
 | `--firefox-profile-dir PATH` | Path to an existing Firefox profile directory. Required when the launcher starts Firefox. |
-| `--marionette-port PORT` | Required local TCP port to check. The same argument is passed to Firefox MCP. It must match the port configured in Firefox. |
+| `--marionette-port PORT` | Required local TCP port. The launcher uses it when starting Firefox and passes it to Firefox MCP. |
 
 The launcher passes the other arguments through to Firefox MCP in their original order. The launcher adds `--connect-existing` automatically, so the `args` list can omit it. See the upstream options for flags such as `--tool-preset` and `--idle-timeout`. [Firefox MCP CLI options](https://github.com/mozilla/firefox-mcp#cli-options)
 
@@ -45,4 +45,4 @@ args = [
 ]
 ```
 
-To open the profile yourself before using MCP, start Firefox with both Marionette and remote debugging enabled. [Connect to existing Firefox](https://github.com/mozilla/firefox-mcp#connect-to-existing-firefox)
+When opening Firefox manually, enable Marionette and remote debugging, and use the same Marionette port as the launcher. [Connect to existing Firefox](https://github.com/mozilla/firefox-mcp#connect-to-existing-firefox)
