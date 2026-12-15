@@ -1,0 +1,93 @@
+name: Draft release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Release version, for example 0.1.0
+        required: true
+        type: string
+
+concurrency:
+  group: draft-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: macos-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: GHA{ inputs.version }}
+      ARCHIVE: dist/firefox-mcp-launcher-macos.tar.gz
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Prepare release version
+        run: |
+          if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo '::error::Enter a version such as 0.1.0.'
+            exit 1
+          fi
+
+          tag="v$VERSION"
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+
+          # A retry after publishing the tag builds from that exact commit.
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            git merge-base --is-ancestor "refs/tags/$tag" origin/main
+            git checkout --detach "refs/tags/$tag"
+            node -e 'if (require("./package.json").version !== process.env.VERSION) process.exit(1)'
+            echo "CREATE_TAG=false" >> "$GITHUB_ENV"
+          else
+            npm version "$VERSION" --no-git-tag-version --ignore-scripts
+            echo "CREATE_TAG=true" >> "$GITHUB_ENV"
+          fi
+
+      - name: Install, check and build
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm test
+          npm run build
+          COPYFILE_DISABLE=1 tar -czf "$ARCHIVE" -C dist firefox-mcp-launcher -C "$PWD" LICENSE
+
+      - name: Push version commit and tag
+        if: env.CREATE_TAG == 'true'
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- package.json package-lock.json
+          git commit -m "Release $VERSION"
+          git tag "$TAG"
+          git push --atomic origin HEAD:refs/heads/main "refs/tags/$TAG"
+
+      - name: Create or complete the draft release
+        env:
+          GH_TOKEN: GHA{ github.token }}
+        run: |
+          # Preserve an existing draft's notes and skip uploads that already succeeded.
+          if status=$(gh release view "$TAG" --json isDraft,assets \
+            --jq 'if .isDraft then (if any(.assets[]; .name == "firefox-mcp-launcher-macos.tar.gz") then "ready" else "missing-asset" end) else "published" end' 2>/dev/null); then
+            if [[ "$status" == 'missing-asset' ]]; then
+              gh release upload "$TAG" "$ARCHIVE"
+            fi
+          else
+            gh release create "$TAG" "$ARCHIVE" --draft --verify-tag --title "$TAG" \
+              --notes "$(cat .github/release-body.md)" --generate-notes
+          fi
