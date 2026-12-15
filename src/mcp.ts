@@ -8,6 +8,7 @@ import { ensureFirefox, type FirefoxOptions } from './firefox';
 type McpRequest = {
   method: unknown;
   id: unknown;
+  params: unknown;
 };
 
 /** Reads request metadata while leaving the original line available for forwarding. */
@@ -18,6 +19,7 @@ const parseRequest = (line: string): McpRequest | undefined => {
       return {
         method: 'method' in request ? request.method : undefined,
         id: 'id' in request ? request.id : undefined,
+        params: 'params' in request ? request.params : undefined,
       };
     }
   } catch {
@@ -40,29 +42,80 @@ const writeToolError = (id: unknown, error: unknown) => {
   process.stdout.write(JSON.stringify(response) + '\n');
 };
 
-/** Relays MCP requests and ensures Firefox is ready before each tool call. */
+/** A tool call held by the launcher while Firefox becomes ready. */
+type PendingToolCall = {
+  id: unknown;
+  line: string;
+};
+
+/** Forwards MCP requests and shares a Firefox readiness check across concurrent tool calls. */
 const forwardRequests = async (input: Interface, serverInput: Writable, firefoxOptions: FirefoxOptions) => {
+  let pendingToolCalls: PendingToolCall[] = [];
+  let firefoxReadiness: Promise<void> | undefined;
+
+  const forwardLine = (line: string): void => {
+    if (!serverInput.destroyed) {
+      serverInput.write(line + '\n');
+    }
+  };
+
+  const drainToolCalls = (handleCall: (call: PendingToolCall) => void): void => {
+    const readyCalls = pendingToolCalls;
+    pendingToolCalls = [];
+    firefoxReadiness = undefined;
+
+    for (const call of readyCalls) {
+      handleCall(call);
+    }
+  };
+
+  const cancelPendingToolCall = (params: unknown): boolean => {
+    if (typeof params !== 'object' || params === null || !('requestId' in params)) {
+      return false;
+    }
+
+    const { requestId } = params;
+    if (typeof requestId !== 'string' && typeof requestId !== 'number') {
+      return false;
+    }
+
+    const index = pendingToolCalls.findIndex(({ id }) => id === requestId);
+    if (index === -1) {
+      return false;
+    }
+
+    pendingToolCalls.splice(index, 1);
+    return true;
+  };
+
   try {
     for await (const line of input) {
       const request = parseRequest(line);
 
-      // Initialisation and tool discovery go straight to Firefox MCP.
-      // Only a tool call can trigger browser startup.
       if (request?.method === 'tools/call') {
-        try {
-          await ensureFirefox(firefoxOptions);
-        } catch (error) {
-          writeToolError(request.id, error);
-          continue;
-        }
+        pendingToolCalls.push({ id: request.id, line });
+
+        // Leave the input loop free to relay discovery requests during Firefox startup.
+        firefoxReadiness ??= ensureFirefox(firefoxOptions).then(
+          () => drainToolCalls((call) => forwardLine(call.line)),
+          (error: unknown) => drainToolCalls((call) => writeToolError(call.id, error)),
+        );
+        continue;
       }
 
-      if (!serverInput.destroyed) {
-        serverInput.write(line + '\n');
+      // Apply cancellation locally while the request is still in the launcher's queue.
+      if (request?.method === 'notifications/cancelled' && cancelPendingToolCall(request.params)) {
+        continue;
       }
+
+      forwardLine(line);
     }
   } finally {
-    serverInput.end();
+    try {
+      await firefoxReadiness;
+    } finally {
+      serverInput.end();
+    }
   }
 };
 

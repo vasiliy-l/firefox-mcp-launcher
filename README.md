@@ -1,12 +1,13 @@
 # Firefox MCP Launcher
 
-A macOS launcher for sharing a Firefox session with Codex through Mozilla Firefox MCP. Codex can discover the MCP tools while Firefox is closed. On the first call to a Firefox tool, the launcher reuses the session if the configured local Marionette port accepts connections. Otherwise, it opens Firefox with the configured profile and waits for the port.
+A macOS wrapper for Mozilla Firefox MCP that lets Codex use your Firefox profile and opens Firefox on demand.
 
 ## Requirements
 
-- Firefox and an existing profile on macOS
-- Node.js and `npx` available in the Codex process's `PATH`
-- A `geckodriver` available to Firefox MCP. See the upstream documentation for current browser and driver requirements. [Firefox MCP documentation](https://github.com/mozilla/firefox-mcp)
+- Firefox 153 or later on macOS and an existing Firefox profile
+- Node.js 20.19.0 or later, with `node` and `npx` available in the Codex process's `PATH`
+
+[Firefox MCP requirements](https://github.com/mozilla/firefox-mcp#requirements)
 
 ## Install
 
@@ -28,6 +29,11 @@ The build produces a single executable at `dist/firefox-mcp-launcher`. Run `npm 
 | `--marionette-port PORT` | Required local TCP port. The launcher uses it when starting Firefox and passes it to Firefox MCP. |
 
 The launcher passes the other arguments through to Firefox MCP in their original order. The launcher adds `--connect-existing` automatically, so the `args` list can omit it. See the upstream options for flags such as `--tool-preset` and `--idle-timeout`. [Firefox MCP CLI options](https://github.com/mozilla/firefox-mcp#cli-options)
+
+## Find your Firefox paths
+
+- **Profile directory (`--firefox-profile-dir`).** Open `about:profiles` in Firefox. To make a dedicated profile, select **Create a New Profile**. Find the profile you want to use and copy its **Root Directory** path. **Show in Finder** opens that folder. [Mozilla's guide to managing Firefox profiles](https://support.mozilla.org/en-US/kb/profile-manager-create-remove-switch-firefox-profiles)
+- **Application bundle (`--firefox-app`).** The usual path is `/Applications/Firefox.app`. If you installed Firefox elsewhere, select the app in Finder and press **Option–Command–C** to copy its full path.
 
 ## Codex configuration
 
