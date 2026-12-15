@@ -18,7 +18,7 @@ mkdir -p "$HOME/.local/bin"
 install -m 755 dist/firefox-mcp-launcher "$HOME/.local/bin/firefox-mcp-launcher"
 ```
 
-The build produces a single executable at `dist/firefox-mcp-launcher`. Run `npm run lint` and `npm run typecheck` to check the source.
+The build produces a single executable at `dist/firefox-mcp-launcher`. Run `npm run lint` and `npm run typecheck` to check the source. Run `npm test` for unit tests. The tests use temporary directories and simulated browser operations, so they can run without Firefox.
 
 ## Arguments
 

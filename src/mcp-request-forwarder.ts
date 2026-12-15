@@ -56,6 +56,7 @@ export class McpRequestForwarder {
     private readonly input: Interface,
     private readonly serverInput: Writable,
     private readonly firefoxOptions: FirefoxOptions,
+    private readonly prepareFirefox: (options: FirefoxOptions) => Promise<void> = ensureFirefox,
   ) {}
 
   private readonly forwardLine = (line: string): void => {
@@ -103,7 +104,7 @@ export class McpRequestForwarder {
           this.pendingToolCalls.push({ id: request.id, line });
 
           // Leave the input loop free to relay discovery requests during Firefox startup.
-          this.firefoxReadiness ??= ensureFirefox(this.firefoxOptions).then(
+          this.firefoxReadiness ??= this.prepareFirefox(this.firefoxOptions).then(
             () => this.drainToolCalls((call) => this.forwardLine(call.line)),
             (error: unknown) => this.drainToolCalls((call) => writeToolError(call.id, error)),
           );

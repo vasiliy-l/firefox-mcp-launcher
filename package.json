@@ -11,9 +11,10 @@
     "url": "https://github.com/vasiliy-l/firefox-mcp-launcher/issues"
   },
   "scripts": {
-    "lint": "eslint src",
+    "lint": "eslint src test",
     "typecheck": "tsc --noEmit",
-    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --banner:js='#!/usr/bin/env node' --outfile=dist/firefox-mcp-launcher && chmod +x dist/firefox-mcp-launcher"
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node20 --format=cjs --banner:js='#!/usr/bin/env node' --outfile=dist/firefox-mcp-launcher && chmod +x dist/firefox-mcp-launcher",
+    "test": "esbuild test/*.test.ts --bundle --platform=node --target=node20 --format=cjs --out-extension:.js=.cjs --outdir=dist/test && node --test dist/test/*.test.cjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

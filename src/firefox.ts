@@ -42,15 +42,32 @@ const portIsListening = (port: number): Promise<boolean> => {
   });
 };
 
+/** System operations used to launch Firefox and wait for Marionette. */
+type FirefoxRuntime = {
+  portIsListening: (port: number) => Promise<boolean>;
+  launch: (args: string[]) => Promise<unknown>;
+  wait: (milliseconds: number) => Promise<unknown>;
+};
+
+const firefoxRuntime: FirefoxRuntime = {
+  portIsListening,
+  launch: (args) => run('open', args, { timeout: OPEN_TIMEOUT_MS }),
+  wait: delay,
+};
+
 /**
  * Reuses a listening session or opens the configured profile and waits for Marionette.
  *
  * @param options - Local port and the paths used if Firefox must be opened.
+ * @param runtime - System operations for the readiness probe, launch and retry delay.
  * @throws If Firefox cannot be launched or Marionette does not become available.
  */
-export const ensureFirefox = async ({ app, profile, port }: FirefoxOptions): Promise<void> => {
+export const ensureFirefox = async (
+  { app, profile, port }: FirefoxOptions,
+  runtime: FirefoxRuntime = firefoxRuntime,
+): Promise<void> => {
   // An open port is enough to reuse the session. The paths are for cold starts.
-  if (await portIsListening(port)) {
+  if (await runtime.portIsListening(port)) {
     return;
   }
 
@@ -72,14 +89,14 @@ export const ensureFirefox = async ({ app, profile, port }: FirefoxOptions): Pro
     '--marionette',
     '--remote-debugging-port',
   ];
-  await run('open', firefoxArgs, { timeout: OPEN_TIMEOUT_MS });
+  await runtime.launch(firefoxArgs);
 
   for (let attempt = 1; attempt <= MAX_PORT_ATTEMPTS; attempt += 1) {
-    if (await portIsListening(port)) {
+    if (await runtime.portIsListening(port)) {
       return;
     }
     if (attempt < MAX_PORT_ATTEMPTS) {
-      await delay(RETRY_INTERVAL_MS);
+      await runtime.wait(RETRY_INTERVAL_MS);
     }
   }
 
