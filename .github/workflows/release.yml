@@ -24,7 +24,7 @@ jobs:
       run:
         shell: bash
     env:
-      VERSION: GHA{ inputs.version }}
+      VERSION: ${{ inputs.version }}
       ARCHIVE: dist/firefox-mcp-launcher-macos.tar.gz
 
     steps:
@@ -79,7 +79,7 @@ jobs:
 
       - name: Create or complete the draft release
         env:
-          GH_TOKEN: GHA{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           # Preserve an existing draft's notes and skip uploads that already succeeded.
           if status=$(gh release view "$TAG" --json isDraft,assets \

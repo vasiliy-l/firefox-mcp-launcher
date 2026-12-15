@@ -52,9 +52,3 @@ args = [
 ```
 
 When opening Firefox manually, enable Marionette and remote debugging, and use the same Marionette port as the launcher. [Connect to existing Firefox](https://github.com/mozilla/firefox-mcp#connect-to-existing-firefox)
-
-## Draft a release
-
-In GitHub Actions, run **Draft release** from `main` and enter a version such as `0.1.0`. The workflow runs the checks, builds the macOS archive, commits the package version and pushes the matching tag. Review the draft under **Releases**, then select **Publish release** when it is ready.
-
-The workflow needs permission to push the version commit to `main` and create a tag. If repository rules require changes to `main` to go through a pull request, the push step will be blocked.
